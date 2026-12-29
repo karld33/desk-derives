@@ -69,3 +69,20 @@ def test_couts(market):
     d[1] = 1000
     assert desk.trade(d) == pytest.approx(1000 * market.spots[0][1] * dk.SHARE_COST)
     assert desk.next_day()["Coûts"] < 0 and desk.pending_cost == 0
+
+
+def test_couverture_sous_chocs(market):
+    shocks = {"spot_shock": np.full(len(NAMES), 0.1), "vol_shock": np.full(len(NAMES), 0.03), "days": 30}
+    desk = dk.Desk(market, 0)
+    desk.trade(*desk.targets("Delta", **shocks), **shocks)
+    assert np.all(abs(desk.risk(**shocks)["delta"]) <= dk.LOT / 2 + 1e-9)
+
+
+def test_strategies():
+    from book.strategies import PRESETS, breakevens, evaluate
+    S = np.linspace(50, 150, 1001)
+    price = evaluate(PRESETS["Straddle"], 100, 100.0, 0.25, 0.025, 0.02)["price"]
+    end = evaluate(PRESETS["Straddle"], 100, S, 0.25, 0.025, 0.02, elapsed=0.25)["price"]
+    assert np.allclose(end, abs(S - 100), atol=1e-3)
+    # Les points morts d'un straddle sont à une prime de part et d'autre du strike.
+    assert np.allclose(breakevens(S, end - price), [100 - price, 100 + price], atol=1e-2)

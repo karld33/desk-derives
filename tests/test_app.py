@@ -16,7 +16,7 @@ def test_accueil():
     assert not AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run().exception
 
 
-@pytest.mark.parametrize("name", ["page_book", "page_taux", "page_autocall"])
+@pytest.mark.parametrize("name", ["page_book", "page_strategies", "page_taux", "page_autocall"])
 def test_page(name):
     assert not page(name).exception
 
@@ -33,3 +33,30 @@ def test_seance_entrainement():
         click("Laisser l'application couvrir")
         click("Jour suivant")
     assert "Séance terminée" in at.success[0].value
+
+
+def test_book_interactif():
+    at = page("page_book")
+
+    def button(key):
+        return next(b for b in at.button if b.key == key)
+
+    # Couvrir une valeur, puis bouger son cours et sa volatilité.
+    button("bk_flat_1").click().run()
+    assert button("bk_flat_1").disabled
+    next(n for n in at.number_input if n.key and n.key.startswith("bk_spot_1_")).set_value(1000.0).run()
+    assert not at.exception and not button("bk_flat_1").disabled
+    for key in ("bk_plus_1", "bk_open_1"):
+        button(key).click().run()
+        assert not at.exception
+    for label in ("Tout Δ neutre", "Passer ces ordres", "Réinitialiser"):
+        next(b for b in at.button if b.label == label).click().run()
+        assert not at.exception
+    assert next(m for m in at.metric if m.label == "P&L (EUR)").value == "0"
+
+
+@pytest.mark.parametrize("name", ["Butterfly", "Calendar spread", "Covered call"])
+def test_strategies(name):
+    at = page("page_strategies")
+    at.selectbox(key="so_name").set_value(name).run()
+    assert not at.exception

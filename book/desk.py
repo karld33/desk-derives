@@ -54,11 +54,14 @@ class Desk:
         self.pending_cost = 0.0
 
     # ---------- Valorisation ----------
-    def options(self, i=None, spot_shock=0.0, vol_shock=0.0):
-        """Prix et grecques unitaires de chaque option."""
+    def options(self, i=None, spot_shock=0.0, vol_shock=0.0, days=0):
+        """Prix et grecques unitaires de chaque option.
+
+        Les chocs (par valeur) et days (jours écoulés) servent à l'onglet interactif.
+        """
         i = self.i if i is None else i
         S = (self.market.spots[i] * (1 + spot_shock))[self.name]
-        T = (self.expiry - self.market.days[i]) / 365
+        T = (self.expiry - self.market.days[i] - days) / 365
         atm = (self.market.vols[i] + vol_shock)[self.name]
         # Skew : plus le strike est bas, plus la volatilité est élevée.
         vol = np.maximum(atm + SKEW[self.name] * np.log(self.strike / S), 0.05)
@@ -77,7 +80,7 @@ class Desk:
         return out
 
     # ---------- Couverture ----------
-    def targets(self, mode):
+    def targets(self, mode, **shocks):
         """Ordres à passer pour annuler les grecques choisies.
 
         Renvoie (sous-jacent, options), en unités de sous-jacent.
@@ -85,7 +88,7 @@ class Desk:
         d_shares, d_options = np.zeros(self.n), np.zeros((self.n, 2))
         if mode == "Aucune":
             return d_shares, d_options
-        g, risk = self.options(), self.risk()
+        g, risk = self.options(**shocks), self.risk(**shocks)
         for k in range(self.n):
             h = self.hedge[k]
             if mode == "Delta et gamma":
@@ -102,10 +105,11 @@ class Desk:
             d_shares[k] = -np.round(delta / LOT[k]) * LOT[k]
         return d_shares, d_options
 
-    def trade(self, d_shares, d_options=None):
+    def trade(self, d_shares, d_options=None, **shocks):
         """Passe les ordres au cours du jour et renvoie leur coût."""
-        g = self.options()
-        cost = SHARE_COST * np.abs(d_shares) @ self.market.spots[self.i]
+        g = self.options(**shocks)
+        spots = self.market.spots[self.i] * (1 + shocks.get("spot_shock", 0.0))
+        cost = SHARE_COST * np.abs(d_shares) @ spots
         self.shares = self.shares + d_shares
         if d_options is not None:
             cost += VOL_COST * np.sum(np.abs(d_options) * g["vega"][self.hedge])

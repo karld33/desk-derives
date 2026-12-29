@@ -64,76 +64,178 @@ def orders_table(d_shares, d_options):
 
 
 # ---------- Onglet 1 : le book ----------
+WIDTHS = [2.5, 1.35, 1, 1.3, 0.9, 1.1, 1.1, 1.1, 2.3, 1.1]
+HEADERS = ["Valeur · cours · vol", "Cash Δ", "Δ qté", "Cash Γ /1 %", "Γ qté /1 %",
+           "Vega", "Theta /jour", "Rho /1 %", "Couverture", "Δ qté · +1 %"]
+CSS = """<style>
+.bk {text-align: right; white-space: nowrap; font-size: 0.88rem; padding-top: 0.55rem;}
+.bk-h {text-align: right; white-space: nowrap; font-size: 0.74rem; color: #666666;}
+.bk-n {font-weight: 600; padding-top: 0.45rem; padding-bottom: 0.8rem; white-space: nowrap;}
+[class*='st-key-bk_minus'], [class*='st-key-bk_plus'] {margin: 0 0.25rem 0 0;}
+[class*='st-key-bk_vol_'] {flex-wrap: nowrap !important;}
+[class*='st-key-bk_vol_'] p {white-space: nowrap;}
+.bk-l {border-top: 1px solid #ececec; height: 0;}
+@media (max-width: 1400px) {.bk {font-size: 0.76rem;} .bk-h {font-size: 0.66rem;}}
+.up {color: #00784a;} .down {color: #c8203c;}
+</style>"""
+
+
+def cell(value, digits=0, color=True, bold=False):
+    """Nombre aligné à droite, vert s'il est positif et rouge s'il est négatif."""
+    text = num(value, digits)
+    tone = "" if not color or text == "0" else ("up" if value > 0 else "down")
+    return f"<div class='bk {tone}'>{'<b>' + text + '</b>' if bold else text}</div>"
+
+
+def reset_book(market):
+    n = len(NAMES)
+    version = st.session_state.get("bk_state", {}).get("version", 0) + 1
+    st.session_state["bk_state"] = {
+        "date": market.dates[-1], "version": version, "iv": np.zeros(n), "open": set(),
+        "shares": np.zeros(n), "options": np.zeros((n, 2)), "cash": 0.0, "costs": 0.0}
+
+
+def change_vol(k, step):
+    iv = st.session_state["bk_state"]["iv"]
+    iv[k] = np.clip(iv[k] + step, -10, 50)
+
+
+def toggle(k):
+    st.session_state["bk_state"]["open"] ^= {k}
+
+
+def execute(desk, shocks, spots, d_shares, d_options):
+    """Passe des ordres au marché affiché et garde la trace de l'argent versé."""
+    state = st.session_state["bk_state"]
+    price = desk.options(**shocks)["price"][desk.hedge]
+    cost = desk.trade(d_shares, d_options, **shocks)
+    state["shares"] = state["shares"] + d_shares
+    state["options"] = state["options"] + d_options
+    state["cash"] -= d_shares @ spots + np.sum(d_options * price) + cost
+    state["costs"] += cost
+
+
+def flatten(desk, shocks, spots, k):
+    d_shares, d_options = desk.targets("Delta", **shocks)
+    execute(desk, shocks, spots, np.where(np.arange(len(NAMES)) == k, d_shares, 0.0), d_options)
+
+
+def position_lines(desk, g, spots, k):
+    """Détail d'une valeur : chaque option, puis la couverture en sous-jacent."""
+    rows = []
+    months = [b[3] for b in dk.BOOK] + list(dk.HEDGE_MONTHS) * len(NAMES)
+    for j in np.flatnonzero((desk.name == k) & (desk.qty != 0)):
+        q = desk.qty[j]
+        rows.append({
+            "Position": f"{'Call' if desk.sign[j] == 1 else 'Put'} {num(desk.strike[j], 1)} · {months[j]} mois"
+                        + (" (couverture)" if j >= len(dk.BOOK) else ""),
+            "Contrats": q / dk.CONTRACT[k], "Vol (%)": g["vol"][j] * 100, "Prix": g["price"][j],
+            "Cash Δ": g["delta"][j] * q * spots[k], "Cash Γ /1 %": g["gamma"][j] * q * spots[k]**2 / 100,
+            "Vega": g["vega"][j] * q, "Theta /jour": g["theta"][j] * q, "Rho /1 %": g["rho"][j] * q})
+    if desk.shares[k]:
+        rows.append({"Position": "Futures (couverture)" if NAMES[k] == "SX5E" else "Actions (couverture)",
+                     "Contrats": desk.shares[k] / dk.LOT[k], "Vol (%)": np.nan, "Prix": spots[k],
+                     "Cash Δ": desk.shares[k] * spots[k], "Cash Γ /1 %": 0.0, "Vega": 0.0,
+                     "Theta /jour": 0.0, "Rho /1 %": 0.0})
+    return pd.DataFrame(rows).rename(columns={"Contrats": "Quantité"})
+
+
 def tab_book(market):
+    if st.session_state.get("bk_state", {}).get("date") != market.dates[-1]:
+        reset_book(market)
+    state, base = st.session_state["bk_state"], market.spots[-1]
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.write(f"Portefeuille fictif de {len(dk.BOOK)} options, sur les cours réels du "
+             f"{market.dates[-1]:%d/%m/%Y}. Change un cours ou une volatilité, fais passer des jours, "
+             "puis couvre-toi.")
+
+    top = st.columns([1.2, 1, 1, 1, 1], vertical_alignment="bottom")
+    days = top[0].number_input("Jours écoulés", 0, 120, 0, 1, key=f"bk_days_{state['version']}",
+                               help="Fait passer le temps à marché constant : c'est le theta.")
+
+    # Les cours saisis sont lus avant le tableau, pour que toutes les lignes soient à jour.
+    keys = [f"bk_spot_{k}_{state['version']}" for k in range(len(NAMES))]
+    spots = np.array([st.session_state.get(key, round(s, 2)) for key, s in zip(keys, base)], dtype=float)
+    shocks = {"spot_shock": spots / base - 1, "vol_shock": state["iv"] / 100, "days": days}
+
     desk = dk.Desk(market, len(market) - 1)
-    base = market.spots[-1]
-    st.write(f"Portefeuille fictif de {len(dk.BOOK)} options, construit sur les cours réels "
-             f"du {market.dates[-1]:%d/%m/%Y}. Modifie un cours ou une volatilité pour voir le risque bouger.")
-    left, right = st.columns([1, 2])
-    with left:
-        edited = st.data_editor(
-            pd.DataFrame({"Valeur": NAMES, "Cours (%)": 0.0, "Vol (pts)": 0.0}),
-            hide_index=True, disabled=["Valeur"], key="bk_shocks", width="stretch",
-            column_config={
-                "Cours (%)": st.column_config.NumberColumn(min_value=-50, max_value=100),
-                "Vol (pts)": st.column_config.NumberColumn(min_value=-10, max_value=50)})
-        ds = edited["Cours (%)"].fillna(0).to_numpy(float) / 100
-        dv = edited["Vol (pts)"].fillna(0).to_numpy(float) / 100
-    spots = base * (1 + ds)
-    risk = desk.risk(spot_shock=ds, vol_shock=dv)
-    value = np.sum(desk.options()["price"] * desk.qty)
-    shocked = np.sum(desk.options(spot_shock=ds, vol_shock=dv)["price"] * desk.qty)
-    with right:
-        cols = st.columns(3)
-        cols[0].metric("P&L des chocs (EUR)", num(shocked - value))
-        cols[1].metric("Vega total (EUR)", num(risk["vega"].sum()))
-        cols[2].metric("Theta total (EUR)", num(risk["theta"].sum()))
-        st.caption(f"Le book {'gagne' if risk['vega'].sum() > 0 else 'perd'} si la volatilité monte, "
-                   f"et {'gagne' if risk['theta'].sum() > 0 else 'perd'} quand le temps passe.")
+    start_value = np.sum(desk.options(spot_shock=np.round(base, 2) / base - 1)["price"] * desk.qty)
+    desk.shares = state["shares"].copy()
+    desk.qty[desk.hedge] = state["options"]
+    g, risk = desk.options(**shocks), desk.risk(**shocks)
+    pnl = risk["price"].sum() + desk.shares @ spots + state["cash"] - start_value
 
-    table = risk_table(desk, spots, risk)
-    # Le delta en quantité, maintenant et après une hausse de 1 % du cours.
-    after = risk["delta"] + risk["gamma"] * spots * 0.01
-    table["Delta (quantité)"] = [*(risk["delta"] / dk.LOT), np.nan]
-    table["Après +1 %"] = [*(after / dk.LOT), np.nan]
-    display(table)
-    st.caption("Montants en EUR. Quantités en futures pour l'indice, en actions pour les autres. "
-               "L'écart entre les deux dernières colonnes montre comment le gamma déplace la couverture.")
+    top[1].metric("P&L (EUR)", num(pnl), help="Depuis la situation de départ, coûts de couverture compris.")
+    top[2].metric("Coûts payés", num(state["costs"]))
+    top[3].button("Tout Δ neutre", width="stretch", on_click=lambda: execute(
+        desk, shocks, spots, *desk.targets("Delta", **shocks)))
+    top[4].button("Réinitialiser", width="stretch", on_click=reset_book, args=(market,))
 
-    with st.expander("Détail des positions"):
-        g = desk.options(spot_shock=ds, vol_shock=dv)
-        n = len(dk.BOOK)
-        k = desk.name[:n]
-        display(pd.DataFrame({
-            "Valeur": [NAMES[x] for x in k],
-            "Type": ["Call" if s == 1 else "Put" for s in desk.sign[:n]],
-            "Strike": desk.strike[:n], "Mois": [b[3] for b in dk.BOOK],
-            "Contrats": desk.qty[:n] / dk.CONTRACT[k], "Vol (%)": g["vol"][:n] * 100,
-            "Prix unitaire": g["price"][:n], "Cash delta": g["delta"][:n] * desk.qty[:n] * spots[k],
-            "Vega": g["vega"][:n] * desk.qty[:n]}).astype({"Type": object}).pipe(
-                lambda t: t.assign(Valeur=t["Valeur"] + " " + t["Type"]).drop(columns="Type")),
-            {"Strike": 1, "Vol (%)": 1, "Prix unitaire": 2})
+    delta, gamma = risk["delta"] / dk.LOT, risk["gamma"] * spots * 0.01 / dk.LOT
+    cash = {"delta": risk["delta"] * spots, "gamma": risk["gamma"] * spots**2 / 100}
+    orders, _ = desk.targets("Delta", **shocks)
 
-    st.subheader("Couvrir le book")
-    mode = st.radio("Grecques à annuler", dk.MODES[1:], index=2, horizontal=True, key="bk_mode")
-    hedged = dk.Desk(market, len(market) - 1)
-    d_shares, d_options = hedged.targets(mode)
-    cost = hedged.trade(d_shares, d_options)
+    with st.container(border=True, key="bk_table"):
+        for col, title in zip(st.columns(WIDTHS), HEADERS):
+            col.markdown(f"<div class='bk-h'{' style=text-align:left' if title == HEADERS[0] else ''}>"
+                         f"{title}</div>", unsafe_allow_html=True)
+        for k, name in enumerate(NAMES):
+            st.markdown("<div class='bk-l'></div>", unsafe_allow_html=True)
+            c = st.columns(WIDTHS)
+            with c[0]:
+                a, b = st.columns([1.1, 1.5])
+                a.button(f"{'▾' if k in state['open'] else '▸'} {name}", key=f"bk_open_{k}", type="tertiary",
+                         on_click=toggle, args=(k,), help="Voir les positions")
+                b.number_input("Cours", 0.01, None, round(float(base[k]), 2), key=keys[k],
+                               label_visibility="collapsed")
+                with st.container(horizontal=True, vertical_alignment="center", gap=None, key=f"bk_vol_{k}"):
+                    st.button("−", key=f"bk_minus_{k}", on_click=change_vol, args=(k, -1), help="Volatilité -1 point")
+                    st.caption(f"{num((market.vols[-1][k] * 100) + state['iv'][k], 1)} %"
+                               + (f" ({signed(state['iv'][k])})" if state["iv"][k] else ""))
+                    st.button("\\+", key=f"bk_plus_{k}", on_click=change_vol, args=(k, 1), help="Volatilité +1 point")
+            values = [(cash["delta"][k], 1), (delta[k], 1), (cash["gamma"][k], 1), (gamma[k], 1),
+                      (risk["vega"][k], 0), (risk["theta"][k], 1), (risk["rho"][k], 1)]
+            for col, (v, colored) in zip(c[1:8], values):
+                col.markdown(cell(v, color=bool(colored)), unsafe_allow_html=True)
+            c[8].markdown(f"<div class='bk'>{order(k, orders[k])}</div>", unsafe_allow_html=True)
+            c[8].button("Δ neutre", key=f"bk_flat_{k}", width="stretch", disabled=orders[k] == 0,
+                        on_click=flatten, args=(desk, shocks, spots, k))
+            c[9].markdown(cell(delta[k] + gamma[k]), unsafe_allow_html=True)
+            if k in state["open"]:
+                display(position_lines(desk, g, spots, k), {"Vol (%)": 1, "Prix": 2})
+        st.markdown("<div class='bk-l'></div>", unsafe_allow_html=True)
+        c = st.columns(WIDTHS)
+        c[0].markdown("<div class='bk-n'>Total du book</div>", unsafe_allow_html=True)
+        totals = [cash["delta"].sum(), None, cash["gamma"].sum(), None, risk["vega"].sum(),
+                  risk["theta"].sum(), risk["rho"].sum()]
+        for j, (col, v) in enumerate(zip(c[1:8], totals)):
+            if v is not None:
+                col.markdown(cell(v, color=j != 4, bold=True), unsafe_allow_html=True)
+    st.caption("Montants en EUR. Quantités en futures pour l'indice (10 fois le cours), en actions pour le reste. "
+               "Cash Γ et Γ qté : variation du delta pour +1 % du cours. « Δ qté · +1 % » : le delta que tu "
+               "porterais après cette hausse. Vega : pour 1 point de volatilité.")
+
+    st.subheader("Couvrir aussi le gamma et le vega")
     left, right = st.columns(2)
     with left:
+        mode = st.radio("Grecques à annuler", dk.MODES[2:], index=1, horizontal=True, key="bk_mode")
+        d_shares, d_options = desk.targets(mode, **shocks)
         st.dataframe(orders_table(d_shares, d_options), hide_index=True, width="stretch")
-        st.caption(f"Calculé sur les cours sans choc. Coût estimé : {num(cost)} EUR. "
-                   "Les calls sont à la monnaie, en nombre de contrats.")
+        st.button("Passer ces ordres", type="primary", on_click=execute,
+                  args=(desk, shocks, spots, d_shares, d_options))
+        st.caption("Les calls sont en nombre de contrats, à la monnaie au cours de départ.")
     with right:
-        moves = np.arange(-20, 21, 1) / 100
+        moves = np.arange(-20, 21) / 100
 
-        def pnl(d):
-            v0 = np.sum(d.options()["price"] * d.qty)
-            return [np.sum(d.options(spot_shock=np.full(len(NAMES), m))["price"] * d.qty) - v0
-                    + d.shares @ base * m for m in moves]
-        show(go.Figure([line(moves * 100, pnl(desk), "Sans couverture", GREY, dash="dash"),
-                        line(moves * 100, pnl(hedged), "Avec couverture", BLUE)]),
-             "Variation de tous les cours", "P&L immédiat (EUR)", height=330, x_unit=" %")
+        def profile(d):
+            v0 = np.sum(d.options(**shocks)["price"] * d.qty)
+            shifted = lambda m: {**shocks, "spot_shock": spots * (1 + m) / base - 1}
+            return [np.sum(d.options(**shifted(m))["price"] * d.qty) - v0 + d.shares @ spots * m
+                    for m in moves]
+        show(go.Figure([line(moves * 100, profile(dk.Desk(market, len(market) - 1)),
+                             "Book sans couverture", GREY, dash="dash"),
+                        line(moves * 100, profile(desk), "Ta position actuelle", BLUE)]),
+             "Variation de tous les cours", "P&L immédiat (EUR)", height=360, x_unit=" %")
 
 
 # ---------- Onglet 2 : entraînement ----------
