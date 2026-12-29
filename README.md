@@ -1,9 +1,11 @@
 # Desk dérivés
 
-Application Python qui réunit quatre projets sur les produits dérivés, avec des données de marché réelles :
+Application Python qui réunit plusieurs projets sur les produits dérivés, avec des données de marché réelles :
 
 - **Book d'options** : portefeuille fictif sur l'Euro Stoxx 50 et cinq actions, couverture dynamique en delta, gamma et vega, P&L expliqué, cours et volatilités modifiables, mode entraînement sur des périodes passées.
-- **Stratégies d'options** : straddle, butterfly, iron condor ou combinaison libre, avec résultat, points morts et grecques.
+- **Options et stratégies** : grecques en direct avec des curseurs, straddle, butterfly, iron condor ou combinaison libre.
+- **Barrières et turbos** : options activantes et désactivantes, probabilité de toucher la barrière, levier d'un turbo.
+- **Forex** : comptant, terme, NDF, options de change, couverture d'un exportateur ou d'un importateur.
 - **Options de taux** : caps, floors, swaptions, couverture en delta, range accrual, couvertures d'une entreprise emprunteuse.
 - **Autocalls** : notes Athena et Phoenix sur le S&P 500 et l'Euro Stoxx 50.
 
@@ -18,8 +20,9 @@ Les données sont déjà dans `data/`. Un bouton dans chaque page télécharge l
 | Élément | Rôle |
 |---|---|
 | `app.py` | Accueil et navigation |
-| `page_book.py`, `page_strategies.py`, `page_taux.py`, `page_autocall.py` | Interface de chaque projet |
-| `book/` | Marché, Black-Scholes, couverture dynamique, stratégies |
+| `page_book.py`, `page_strategies.py`, `page_barrieres.py`, `page_forex.py`, `page_taux.py`, `page_autocall.py` | Interface de chaque projet |
+| `book/` | Marché, Black-Scholes, couverture dynamique, stratégies, barrières |
+| `fx/` | Cours et taux de change, terme, NDF, options, couverture |
 | `pricer_taux/` | Courbe, options de taux, couverture, range accrual |
 | `pricer_autocall/` | Volatilité locale, Monte Carlo, EDP, couverture |
 | `tests/` | Tests des calculs et des pages |

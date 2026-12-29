@@ -16,7 +16,7 @@ def test_accueil():
     assert not AppTest.from_file(str(ROOT / "app.py"), default_timeout=60).run().exception
 
 
-@pytest.mark.parametrize("name", ["page_book", "page_strategies", "page_taux", "page_autocall"])
+@pytest.mark.parametrize("name", ["page_book", "page_strategies", "page_barrieres", "page_forex", "page_taux", "page_autocall"])
 def test_page(name):
     assert not page(name).exception
 
@@ -59,4 +59,19 @@ def test_book_interactif():
 def test_strategies(name):
     at = page("page_strategies")
     at.selectbox(key="so_name").set_value(name).run()
+    assert not at.exception
+
+
+def test_barrieres_et_forex():
+    at = page("page_barrieres")
+    for kind in at.selectbox(key="ba_type").options:
+        at.selectbox(key="ba_type").set_value(kind).run()
+        assert not at.exception
+    at = page("page_forex")
+    for pair in ("EUR/JPY", "USD/KRW"):
+        at.selectbox(key="fx_pair").set_value(pair)
+        at.selectbox(key="fo_pair").set_value(pair)
+        at.selectbox(key="fo_barrier").set_value("Désactivante haute").run()
+        assert not at.exception
+    at.radio(key="fc_who").set_value("Importateur (paie en devises)").run()
     assert not at.exception

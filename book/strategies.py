@@ -18,6 +18,14 @@ PRESETS = {
     "Covered call": [("Action", 100, 3, 1), ("Call", 110, 3, -1)],
     "Put protecteur": [("Action", 100, 3, 1), ("Put", 90, 3, 1)],
 }
+
+
+def build(name, width=10, months=3):
+    """Jambes d'une stratégie, avec l'écart entre strikes et la durée choisis."""
+    return [(kind, 100 + (strike - 100) * width / 10, round(m * months / 3), quantity)
+            for kind, strike, m, quantity in PRESETS[name]]
+
+
 NAMES = ("price", "delta", "gamma", "vega", "theta", "rho")
 
 
