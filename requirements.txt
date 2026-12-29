@@ -1,0 +1,7 @@
+numpy
+scipy
+pandas
+requests
+streamlit>=1.69
+plotly
+pytest
